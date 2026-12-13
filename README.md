@@ -14,6 +14,10 @@ Watch StreamEast in Stremio. The local helper finds streams and switches servers
 If the prompt doesn’t appear, open **StreamEast for Stremio** from the Start menu. 
 In **Add-ons → Add add-on**, paste `http://127.0.0.1:7000/manifest.json` and choose **Install**.
 
+## Unraid and Docker
+
+Run the add-on on a server for all devices on your network. See [Unraid and Docker](docs/unraid.md).
+
 ## Android phones and Android TV
 
 1. Install Stremio and the APK above on the same device (Android 8 or newer). If you previously installed a debug APK, uninstall that helper once because the release uses a different signing key.

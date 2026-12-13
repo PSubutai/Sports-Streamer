@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Sports-Streamer</Name>
+  <Repository>ghcr.io/psubutai/sports-streamer:latest</Repository>
+  <Registry>https://github.com/PSubutai/Sports-Streamer/pkgs/container/sports-streamer</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/PSubutai/Sports-Streamer/issues</Support>
+  <Project>https://github.com/PSubutai/Sports-Streamer</Project>
+  <Overview>StreamEast add-on for Stremio. The container serves the add-on catalog and the playback links, and it switches to a backup server when a stream stalls. In Stremio, install http://[server-IP]:7000/manifest.json, or your HTTPS address through a reverse proxy. Leave Public URL empty: the add-on then builds its links from each request.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI>http://[IP]:[PORT:7000]/manifest.json</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/PSubutai/Sports-Streamer/container/unraid/sports-streamer.xml</TemplateURL>
+  <Icon/>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <Requires/>
+  <Config Name="Add-on port" Target="7000" Default="7000" Mode="tcp" Description="Host port for the Stremio add-on." Type="Port" Display="always" Required="true" Mask="false">7000</Config>
+  <Config Name="Public URL" Target="STREAMEAST_PUBLIC_URL" Default="" Mode="" Description="Optional. A fixed address for all playback links, for example https://streameast.example.com. Leave empty to use the address of each request." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Preferred mirror" Target="STREAMEAST_MIRROR" Default="" Mode="" Description="Optional. A listed StreamEast mirror origin to try first." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

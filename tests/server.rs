@@ -148,8 +148,12 @@ struct Local {
 
 impl Local {
     fn start() -> Self {
+        Self::start_with(|fixture| Server::with_source(0, fixture.clone(), fixture).unwrap())
+    }
+
+    fn start_with(build: impl FnOnce(Arc<Fixture>) -> Server) -> Self {
         let fixture = Arc::new(Fixture::default());
-        let server = Server::with_source(0, fixture.clone(), fixture.clone()).unwrap();
+        let server = build(fixture.clone());
         let worker = server.clone();
         let base = format!("http://127.0.0.1:{}", server.port());
         Self {
@@ -176,6 +180,15 @@ impl Local {
         if path != "/diagnostics.json" {
             assert_eq!(response.headers()["access-control-allow-origin"], "*");
         }
+        serde_json::from_slice(&response.bytes().unwrap()).unwrap()
+    }
+
+    fn json_with(&self, path: &str, headers: &[(&str, &str)]) -> Value {
+        let mut request = self.client.get(format!("{}{path}", self.base));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.send().unwrap().error_for_status().unwrap();
         serde_json::from_slice(&response.bytes().unwrap()).unwrap()
     }
 
@@ -523,4 +536,67 @@ fn supervised_worker_reports_port_and_stops_on_pipe_close() {
     assert_eq!(response.status(), 200);
     drop(worker.stdin.take());
     assert!(worker.wait().unwrap().success());
+}
+
+const FORWARDED: &[(&str, &str)] = &[
+    ("X-Forwarded-Host", "se.example.com"),
+    ("X-Forwarded-Proto", "https"),
+];
+
+fn stream_url(streams: &Value) -> &str {
+    let url = streams["streams"][0]["url"].as_str().unwrap();
+    assert!(url.ends_with("/index.m3u8"), "{url}");
+    url
+}
+
+#[test]
+fn forwarded_requests_get_public_stream_and_poster_urls() {
+    let local = Local::start();
+    let streams = local.json_with(PATH, FORWARDED);
+    assert!(stream_url(&streams).starts_with("https://se.example.com/live/"));
+    let catalog = local.json_with("/catalog/tv/sports.json", FORWARDED);
+    let metas = catalog["metas"].as_array().unwrap();
+    assert!(!metas.is_empty());
+    for meta in metas {
+        let poster = meta["poster"].as_str().unwrap();
+        assert!(
+            poster.starts_with("https://se.example.com/poster/"),
+            "{poster}"
+        );
+    }
+}
+
+#[test]
+fn public_url_wins_and_trailing_slash_is_trimmed() {
+    let local = Local::start_with(|fixture| {
+        Server::with_source(0, fixture.clone(), fixture)
+            .unwrap()
+            .with_public_url("https://fixed.example.com/")
+            .unwrap()
+    });
+    let streams = local.json_with(PATH, &[("X-Forwarded-Host", "other.example.com")]);
+    let url = stream_url(&streams);
+    assert!(url.starts_with("https://fixed.example.com/live/"), "{url}");
+    assert!(!url.contains("//live"), "{url}");
+}
+
+#[test]
+fn public_url_rejects_other_schemes() {
+    let fixture = Arc::new(Fixture::default());
+    for bad in ["ftp://x.example.com", "not a url", "https://"] {
+        let server = Server::with_source(0, fixture.clone(), fixture.clone()).unwrap();
+        assert!(server.with_public_url(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn listen_on_all_interfaces_reports_address() {
+    let local = Local::start_with(|fixture| {
+        Server::with_source_at("0.0.0.0".parse().unwrap(), 0, fixture.clone(), fixture).unwrap()
+    });
+    assert!(local.server.address().is_unspecified());
+    assert_eq!(
+        local.json("/manifest.json")["id"],
+        "local.streameast.sports"
+    );
 }

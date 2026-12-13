@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
-    net::Ipv4Addr,
+    net::{IpAddr, Ipv4Addr},
     path::PathBuf,
     sync::{
         Arc, Condvar, LazyLock, Mutex,
@@ -279,7 +279,8 @@ struct App {
     loader: Arc<dyn Loader>,
     catalog: Mutex<Catalog>,
     refresh_gate: Mutex<()>,
-    base: String,
+    public: Option<String>,
+    address: IpAddr,
     port: u16,
 }
 
@@ -301,6 +302,43 @@ fn body(mime: &str, data: impl Into<Bytes>) -> Reply {
 
 fn json(data: Value) -> Reply {
     body("application/json", data.to_string())
+}
+
+fn request_base(
+    public: Option<&str>,
+    forwarded_host: Option<&str>,
+    host: Option<&str>,
+    forwarded_proto: Option<&str>,
+    port: u16,
+) -> String {
+    static HOST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$").unwrap());
+    if let Some(public) = public {
+        return public.to_owned();
+    }
+    // Proxies can append their own values, so only the first entry names the client's view.
+    fn first(value: Option<&str>) -> Option<&str> {
+        value
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    }
+    let proto = match first(forwarded_proto) {
+        Some(p) if p.eq_ignore_ascii_case("https") => "https",
+        _ => "http",
+    };
+    match first(forwarded_host).or_else(|| first(host)) {
+        Some(host) if HOST.is_match(host) => format!("{proto}://{host}"),
+        _ => format!("http://127.0.0.1:{port}"),
+    }
+}
+
+fn header_value<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.as_str())
 }
 
 fn event_key(raw: &str) -> Option<String> {
@@ -376,7 +414,7 @@ impl App {
         Ok(channel)
     }
 
-    fn route(self: &Arc<Self>, path: &str) -> Result<Option<Reply>> {
+    fn route(self: &Arc<Self>, path: &str, base: &str) -> Result<Option<Reply>> {
         static SPORTS: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^/catalog/tv/sports(?:/([^/]+))?\.json$").unwrap());
         static LIVE: LazyLock<Regex> = LazyLock::new(|| {
@@ -437,7 +475,7 @@ impl App {
                         .to_lowercase()
                         .contains(&query)
                 })
-                .map(|game| meta(game, &self.base))
+                .map(|game| meta(game, base))
                 .collect();
             return Ok(Some(json(json!({"metas":metas}))));
         }
@@ -475,14 +513,12 @@ impl App {
                 {
                     let _ = self.prepare(game, true);
                 }
-                Ok(Some(json(
-                    json!({"meta":event.map(|g|meta(&g,&self.base))}),
-                )))
+                Ok(Some(json(json!({"meta":event.map(|g|meta(&g,base))}))))
             }
             _ => {
                 let streams = match event {
                     Some(game) if !game.premium => {
-                        self.prepare(&game, !game.live)?.stream(&self.base, &game)?
+                        self.prepare(&game, !game.live)?.stream(base, &game)?
                     }
                     _ => json!([]),
                 };
@@ -493,8 +529,16 @@ impl App {
 
     fn handle(self: &Arc<Self>, request: Request, wake: &mpsc::SyncSender<()>) {
         let path = request.url().split('?').next().unwrap_or_default();
+        let field = |name| header_value(&request, name);
+        let base = request_base(
+            self.public.as_deref(),
+            field("X-Forwarded-Host"),
+            field("Host"),
+            field("X-Forwarded-Proto"),
+            self.port,
+        );
         let mut response = match request.method() {
-            Method::Get | Method::Head => match self.route(path) {
+            Method::Get | Method::Head => match self.route(path, &base) {
                 Ok(Some(response)) => response,
                 Ok(None) => json(json!({"error":"Not found"})).with_status_code(404),
                 Err(_) => json(json!({"error":"Source unavailable"})).with_status_code(502),
@@ -526,7 +570,16 @@ pub struct Server {
 
 impl Server {
     pub fn bind(port: u16, preferred: String) -> Result<Self> {
-        Self::with_source(port, Arc::new(Directory(preferred)), Arc::new(Http::new()?))
+        Self::listen(Ipv4Addr::LOCALHOST.into(), port, preferred)
+    }
+
+    pub fn listen(address: IpAddr, port: u16, preferred: String) -> Result<Self> {
+        Self::with_source_at(
+            address,
+            port,
+            Arc::new(Directory(preferred)),
+            Arc::new(Http::new()?),
+        )
     }
 
     pub fn with_source(
@@ -534,19 +587,28 @@ impl Server {
         source: Arc<dyn Source>,
         loader: Arc<dyn Loader>,
     ) -> Result<Self> {
-        let listener = tiny_http::Server::http((Ipv4Addr::LOCALHOST, port))
-            .map_err(|e| anyhow!("Could not bind local Stremio port {port}: {e}"))?;
-        let port = listener
+        Self::with_source_at(Ipv4Addr::LOCALHOST.into(), port, source, loader)
+    }
+
+    pub fn with_source_at(
+        address: IpAddr,
+        port: u16,
+        source: Arc<dyn Source>,
+        loader: Arc<dyn Loader>,
+    ) -> Result<Self> {
+        let listener = tiny_http::Server::http((address, port))
+            .map_err(|e| anyhow!("Could not bind Stremio port {address}:{port}: {e}"))?;
+        let bound = listener
             .server_addr()
             .to_ip()
-            .context("Expected local TCP listener")?
-            .port();
+            .context("Expected TCP listener")?;
         let app = App {
             installed: None,
             source,
             loader,
-            port,
-            base: format!("http://127.0.0.1:{port}"),
+            port: bound.port(),
+            address: bound.ip(),
+            public: None,
             catalog: Mutex::default(),
             refresh_gate: Mutex::default(),
         };
@@ -564,8 +626,24 @@ impl Server {
         self
     }
 
+    pub fn with_public_url(mut self, raw: &str) -> Result<Self> {
+        let url = url::Url::parse(raw).with_context(|| format!("Invalid public URL {raw}"))?;
+        anyhow::ensure!(
+            matches!(url.scheme(), "http" | "https") && url.host().is_some(),
+            "Public URL must be an http or https address: {raw}"
+        );
+        Arc::get_mut(&mut self.app)
+            .expect("configure before sharing")
+            .public = Some(url.as_str().trim_end_matches('/').to_owned());
+        Ok(self)
+    }
+
     pub fn port(&self) -> u16 {
         self.app.port
+    }
+
+    pub fn address(&self) -> IpAddr {
+        self.app.address
     }
 
     pub fn shutdown(&self) {
@@ -615,5 +693,91 @@ impl Server {
                 .spawn(move || app.handle(request, &notify))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::request_base;
+
+    #[test]
+    fn plain_host_gives_lan_url() {
+        assert_eq!(
+            request_base(None, None, Some("192.168.1.5:7000"), None, 7000),
+            "http://192.168.1.5:7000"
+        );
+    }
+
+    #[test]
+    fn forwarded_headers_give_https_domain() {
+        assert_eq!(
+            request_base(
+                None,
+                Some("se.example.com"),
+                Some("10.0.0.2:7000"),
+                Some("https"),
+                7000
+            ),
+            "https://se.example.com"
+        );
+    }
+
+    #[test]
+    fn forwarded_lists_use_first_value() {
+        assert_eq!(
+            request_base(
+                None,
+                Some(" a.example.com , b"),
+                None,
+                Some("https, http"),
+                7000
+            ),
+            "https://a.example.com"
+        );
+    }
+
+    #[test]
+    fn invalid_host_falls_back_to_loopback() {
+        for bad in ["evil.com/x", "a b", "user@host", "", "host:port"] {
+            assert_eq!(
+                request_base(None, None, Some(bad), None, 7000),
+                "http://127.0.0.1:7000",
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            request_base(None, None, None, None, 7000),
+            "http://127.0.0.1:7000"
+        );
+    }
+
+    #[test]
+    fn unknown_proto_is_http() {
+        assert_eq!(
+            request_base(None, None, Some("h:1"), Some("javascript"), 7000),
+            "http://h:1"
+        );
+    }
+
+    #[test]
+    fn ipv6_host_is_accepted() {
+        assert_eq!(
+            request_base(None, None, Some("[fd00::5]:7000"), None, 7000),
+            "http://[fd00::5]:7000"
+        );
+    }
+
+    #[test]
+    fn public_url_wins_over_headers() {
+        assert_eq!(
+            request_base(
+                Some("https://fixed.example.com"),
+                Some("a.b"),
+                Some("c.d"),
+                Some("http"),
+                7000
+            ),
+            "https://fixed.example.com"
+        );
     }
 }

@@ -31,7 +31,8 @@ LABEL org.opencontainers.image.source="https://github.com/PSubutai/Sports-Stream
       org.opencontainers.image.licenses="NOASSERTION"
 
 ENV STREAMEAST_BIND=0.0.0.0 \
-    STREAMEAST_PORT=7000
+    STREAMEAST_PORT=7000 \
+    STREAMEAST_CATALOG_REFRESH=60
 
 USER node
 WORKDIR /home/node

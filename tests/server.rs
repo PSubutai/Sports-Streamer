@@ -43,10 +43,12 @@ struct Fixture {
     gate: Mutex<Option<Gate>>,
     lookups: AtomicUsize,
     reads: AtomicUsize,
+    discoveries: AtomicUsize,
 }
 
 impl Source for Fixture {
     fn discover(&self) -> Result<(Vec<String>, Vec<Event>)> {
+        self.discoveries.fetch_add(1, Ordering::Relaxed);
         if self.offline.load(Ordering::Relaxed) {
             bail!("upstream failure at {INDEX}")
         }
@@ -599,4 +601,26 @@ fn listen_on_all_interfaces_reports_address() {
         local.json("/manifest.json")["id"],
         "local.streameast.sports"
     );
+}
+
+#[test]
+fn catalog_requests_refresh_upstream_each_time_by_default() {
+    let local = Local::start();
+    local.json("/catalog/tv/sports.json");
+    local.json("/catalog/tv/sports.json");
+    assert_eq!(local.fixture.discoveries.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn refresh_interval_limits_upstream_catalog_discovery() {
+    let local = Local::start_with(|fixture| {
+        Server::with_source(0, fixture.clone(), fixture)
+            .unwrap()
+            .with_refresh_interval(std::time::Duration::from_secs(60))
+    });
+    for _ in 0..3 {
+        local.json("/catalog/tv/sports.json");
+    }
+    local.json(PATH);
+    assert_eq!(local.fixture.discoveries.load(Ordering::Relaxed), 1);
 }

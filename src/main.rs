@@ -11,6 +11,7 @@ struct Options {
     port: u16,
     mirror: String,
     public_url: Option<String>,
+    catalog_refresh: u64,
     parent_pipe: bool,
 }
 
@@ -37,10 +38,16 @@ fn options(
             .map(mirror)
             .unwrap_or_default(),
         public_url: var("STREAMEAST_PUBLIC_URL"),
+        catalog_refresh: 0,
         parent_pipe: false,
     };
     if let Some(bind) = var("STREAMEAST_BIND") {
         o.bind = bind.parse().context("Invalid STREAMEAST_BIND address")?;
+    }
+    if let Some(seconds) = var("STREAMEAST_CATALOG_REFRESH") {
+        o.catalog_refresh = seconds
+            .parse()
+            .context("Invalid STREAMEAST_CATALOG_REFRESH")?;
     }
     if let Some(port) = var("STREAMEAST_PORT") {
         o.port = port.parse().context("Invalid STREAMEAST_PORT")?;
@@ -60,6 +67,11 @@ fn options(
             "--bind" => o.bind = take_value()?.parse().context("Invalid bind address")?,
             "--mirror" => o.mirror = mirror(&take_value()?),
             "--public-url" => o.public_url = Some(take_value()?),
+            "--catalog-refresh" => {
+                o.catalog_refresh = take_value()?
+                    .parse()
+                    .context("Invalid catalog refresh seconds")?
+            }
             "--parent-pipe" if value.is_none() => o.parent_pipe = true,
             "--version" | "-V" => {
                 println!("streameast {}", env!("CARGO_PKG_VERSION"));
@@ -67,12 +79,14 @@ fn options(
             }
             "--help" | "-h" => {
                 println!(
-                    "streameast [--port PORT] [--bind ADDRESS] [--public-url URL] [--mirror LISTED_ORIGIN] [--parent-pipe]\n\
+                    "streameast [--port PORT] [--bind ADDRESS] [--public-url URL] [--catalog-refresh SECONDS] [--mirror LISTED_ORIGIN] [--parent-pipe]\n\
                     Use port 0 for a free local port. The default port is 7000.\n\
                     The default bind address is 127.0.0.1. Use 0.0.0.0 to serve other devices.\n\
                     Without --public-url, playback links use each request's Host and X-Forwarded-* headers.\n\
                     Variables STREAMEAST_PORT, STREAMEAST_BIND, STREAMEAST_PUBLIC_URL and STREAMEAST_MIRROR\n\
                     set the same options. Flags win over variables.\n\
+                    --catalog-refresh reuses the schedule for that many seconds. The default 0 fetches it\n\
+                    for every catalog request. STREAMEAST_CATALOG_REFRESH sets the same option.\n\
                     With --parent-pipe the worker exits when the launching process closes stdin."
                 );
                 return Ok(None);
@@ -91,7 +105,8 @@ fn main() -> Result<()> {
         return Ok(());
     };
 
-    let mut server = Server::listen(o.bind, o.port, o.mirror)?;
+    let mut server = Server::listen(o.bind, o.port, o.mirror)?
+        .with_refresh_interval(std::time::Duration::from_secs(o.catalog_refresh));
     if let Some(url) = &o.public_url {
         server = server.with_public_url(url)?;
     }
@@ -205,6 +220,29 @@ mod tests {
         assert_eq!(o.port, 7000);
         assert_eq!(o.public_url, None);
         assert_eq!(o.mirror, "");
+    }
+
+    #[test]
+    fn catalog_refresh_defaults_to_zero_and_is_configurable() {
+        assert_eq!(parse(&[], &[]).unwrap().catalog_refresh, 0);
+        assert_eq!(
+            parse(&[], &[("STREAMEAST_CATALOG_REFRESH", "")])
+                .unwrap()
+                .catalog_refresh,
+            0
+        );
+        assert_eq!(
+            parse(&[], &[("STREAMEAST_CATALOG_REFRESH", "30")])
+                .unwrap()
+                .catalog_refresh,
+            30
+        );
+        let flag = parse(
+            &["--catalog-refresh", "45"],
+            &[("STREAMEAST_CATALOG_REFRESH", "30")],
+        );
+        assert_eq!(flag.unwrap().catalog_refresh, 45);
+        assert!(parse(&[], &[("STREAMEAST_CATALOG_REFRESH", "x")]).is_err());
     }
 
     #[test]

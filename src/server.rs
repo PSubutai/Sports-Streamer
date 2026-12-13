@@ -26,7 +26,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tiny_http::{Header, Method, Request, Response};
 use url::form_urlencoded;
@@ -271,6 +271,7 @@ struct Catalog {
     mirrors: Vec<String>,
     games: Vec<Event>,
     channels: HashMap<String, Arc<Channel>>,
+    refreshed: Option<Instant>,
 }
 
 struct App {
@@ -280,6 +281,7 @@ struct App {
     catalog: Mutex<Catalog>,
     refresh_gate: Mutex<()>,
     public: Option<String>,
+    refresh_interval: Duration,
     address: IpAddr,
     port: u16,
 }
@@ -357,8 +359,17 @@ impl App {
             return Ok(());
         }
         let _leader = self.refresh_gate.lock().unwrap();
-        if self.catalog.lock().unwrap().generation != generation {
-            return Ok(());
+        {
+            // A recent schedule answers forced refreshes too, so repeated catalog
+            // requests from a shared server cannot scrape upstream on every call.
+            let catalog = self.catalog.lock().unwrap();
+            if catalog.generation != generation
+                || catalog
+                    .refreshed
+                    .is_some_and(|at| at.elapsed() < self.refresh_interval)
+            {
+                return Ok(());
+            }
         }
         let (mirrors, games) = self.source.discover()?;
         let ids: HashSet<_> = games.iter().map(event_id).collect();
@@ -369,6 +380,7 @@ impl App {
             .retain(|id, ch| ids.contains(id) || ch.in_use());
         catalog.mirrors = mirrors;
         catalog.games = games;
+        catalog.refreshed = Some(Instant::now());
         Ok(())
     }
 
@@ -609,6 +621,7 @@ impl Server {
             port: bound.port(),
             address: bound.ip(),
             public: None,
+            refresh_interval: Duration::ZERO,
             catalog: Mutex::default(),
             refresh_gate: Mutex::default(),
         };
@@ -636,6 +649,13 @@ impl Server {
             .expect("configure before sharing")
             .public = Some(url.as_str().trim_end_matches('/').to_owned());
         Ok(self)
+    }
+
+    pub fn with_refresh_interval(mut self, interval: Duration) -> Self {
+        Arc::get_mut(&mut self.app)
+            .expect("configure before sharing")
+            .refresh_interval = interval;
+        self
     }
 
     pub fn port(&self) -> u16 {

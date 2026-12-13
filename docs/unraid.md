@@ -50,7 +50,13 @@ Some Stremio apps accept only HTTPS add-on addresses from other devices. This is
 
 The Pangolin rule names above are not verified against your Pangolin version.
 
-**Warning:** A public address with no login lets anyone with the URL use the add-on. All video then goes through your server and uses your upload bandwidth. Keep the URL private, or limit access with Pangolin rules, for example by IP address.
+**Warning:** A public address with no login lets anyone with the URL use the add-on. This has these risks:
+
+- All video goes through your server and uses your upload bandwidth.
+- Each new game lookup makes your server send requests to the StreamEast site. Many lookups can get your home IP address blocked by the site.
+- Many requests use CPU on your server.
+
+Keep the URL private. Also limit access with Pangolin rules, for example an IP allowlist or a rate limit. The add-on reuses the schedule for 60 seconds (`STREAMEAST_CATALOG_REFRESH`), so repeated catalog requests do not reach the StreamEast site.
 
 ## Addresses
 
@@ -67,6 +73,7 @@ One container thus serves both. Set **Public URL** only if your proxy does not s
 | --- | --- | --- |
 | `STREAMEAST_PUBLIC_URL` | empty | A fixed address for all links. |
 | `STREAMEAST_MIRROR` | empty | A listed mirror origin to try first. |
+| `STREAMEAST_CATALOG_REFRESH` | `60` | Seconds to reuse the StreamEast schedule. `0` fetches it for each catalog request. |
 | `STREAMEAST_PORT` | `7000` | The port inside the container. |
 | `STREAMEAST_BIND` | `0.0.0.0` | The listen address inside the container. |
 

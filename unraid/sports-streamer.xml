@@ -20,5 +20,6 @@
   <Requires/>
   <Config Name="Add-on port" Target="7000" Default="7000" Mode="tcp" Description="Host port for the Stremio add-on." Type="Port" Display="always" Required="true" Mask="false">7000</Config>
   <Config Name="Public URL" Target="STREAMEAST_PUBLIC_URL" Default="" Mode="" Description="Optional. A fixed address for all playback links, for example https://streameast.example.com. Leave empty to use the address of each request." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Catalog refresh (seconds)" Target="STREAMEAST_CATALOG_REFRESH" Default="60" Mode="" Description="The add-on reuses the StreamEast schedule for this many seconds. This limits requests to the StreamEast site. 0 fetches the schedule for every catalog request." Type="Variable" Display="advanced" Required="false" Mask="false">60</Config>
   <Config Name="Preferred mirror" Target="STREAMEAST_MIRROR" Default="" Mode="" Description="Optional. A listed StreamEast mirror origin to try first." Type="Variable" Display="advanced" Required="false" Mask="false"/>
 </Container>

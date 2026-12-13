@@ -585,10 +585,28 @@ fn public_url_wins_and_trailing_slash_is_trimmed() {
 #[test]
 fn public_url_rejects_other_schemes() {
     let fixture = Arc::new(Fixture::default());
-    for bad in ["ftp://x.example.com", "not a url", "https://"] {
+    for bad in [
+        "ftp://x.example.com",
+        "not a url",
+        "https://",
+        "https://x.example.com/?a=b",
+        "https://x.example.com/#top",
+        "https://user:secret@x.example.com",
+        "https://user@x.example.com",
+    ] {
         let server = Server::with_source(0, fixture.clone(), fixture.clone()).unwrap();
         assert!(server.with_public_url(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn public_url_is_reported_without_trailing_slash() {
+    let fixture = Arc::new(Fixture::default());
+    let server = Server::with_source(0, fixture.clone(), fixture)
+        .unwrap()
+        .with_public_url("https://x.example.com/sub/")
+        .unwrap();
+    assert_eq!(server.public_url(), Some("https://x.example.com/sub"));
 }
 
 #[test]

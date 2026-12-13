@@ -1,4 +1,4 @@
-//! Windows launcher child and standalone loopback worker.
+//! Windows launcher child and standalone worker.
 
 use anyhow::{Context, Result, bail};
 use std::io::{self, Write};
@@ -123,8 +123,8 @@ fn main() -> Result<()> {
             })?;
         println!("PORT {}", server.port());
     } else {
-        let base = match (&o.public_url, server.address()) {
-            (Some(url), _) => url.trim_end_matches('/').to_owned(),
+        let base = match (server.public_url(), server.address()) {
+            (Some(url), _) => url.to_owned(),
             (None, ip) if ip.is_loopback() => format!("http://127.0.0.1:{}", server.port()),
             (None, _) => format!("http://<server-address>:{}", server.port()),
         };

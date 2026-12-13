@@ -5,6 +5,13 @@ on:
     branches: [container]
     tags: ["v*"]
   workflow_dispatch:
+  # Rebuild weekly so Debian, Node.js and FFmpeg security fixes reach the image.
+  schedule:
+    - cron: "17 6 * * 1"
+
+concurrency:
+  group: container-image-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -49,5 +56,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

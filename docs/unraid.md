@@ -77,7 +77,9 @@ One container thus serves both. Set **Public URL** only if your proxy does not s
 | `STREAMEAST_PORT` | `7000` | The port inside the container. |
 | `STREAMEAST_BIND` | `0.0.0.0` | The listen address inside the container. |
 
-An empty variable counts as unset.
+An empty variable counts as unset. For most variables, unset means the default in this table. `STREAMEAST_BIND` is different: the image sets `0.0.0.0`, but an empty value means `127.0.0.1`. Then other devices cannot reach the add-on, and the health check still shows **healthy**. Do not add `STREAMEAST_BIND` to the template unless you need a specific address.
+
+To change the port inside the container, use `STREAMEAST_PORT`, not a `--port` flag in **Post Arguments**. The health check reads `STREAMEAST_PORT` only. To change only the port on the Unraid server, change **Add-on port** in the template.
 
 ## Diagnostics
 

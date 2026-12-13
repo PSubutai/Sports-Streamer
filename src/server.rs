@@ -1,5 +1,6 @@
-//! A loopback-only Stremio HTTP adapter. The catalog and media interfaces can be
-//! replaced independently, including by in-memory sources in offline tests.
+//! A Stremio HTTP adapter that binds loopback unless told otherwise. The catalog
+//! and media interfaces can be replaced independently, including by in-memory
+//! sources in offline tests.
 
 use crate::{
     buffer::{Http, Loader},
@@ -329,9 +330,12 @@ fn request_base(
         Some(p) if p.eq_ignore_ascii_case("https") => "https",
         _ => "http",
     };
-    match first(forwarded_host).or_else(|| first(host)) {
-        Some(host) if HOST.is_match(host) => format!("{proto}://{host}"),
-        _ => format!("http://127.0.0.1:{port}"),
+    let valid = first(forwarded_host)
+        .filter(|h| HOST.is_match(h))
+        .or_else(|| first(host).filter(|h| HOST.is_match(h)));
+    match valid {
+        Some(host) => format!("{proto}://{host}"),
+        None => format!("http://127.0.0.1:{port}"),
     }
 }
 
@@ -645,6 +649,14 @@ impl Server {
             matches!(url.scheme(), "http" | "https") && url.host().is_some(),
             "Public URL must be an http or https address: {raw}"
         );
+        // Every link appends a path, so a query, fragment or credentials would corrupt or leak.
+        anyhow::ensure!(
+            url.query().is_none()
+                && url.fragment().is_none()
+                && url.username().is_empty()
+                && url.password().is_none(),
+            "Public URL must not contain a query, fragment or user name: {raw}"
+        );
         Arc::get_mut(&mut self.app)
             .expect("configure before sharing")
             .public = Some(url.as_str().trim_end_matches('/').to_owned());
@@ -660,6 +672,10 @@ impl Server {
 
     pub fn port(&self) -> u16 {
         self.app.port
+    }
+
+    pub fn public_url(&self) -> Option<&str> {
+        self.app.public.as_deref()
     }
 
     pub fn address(&self) -> IpAddr {
@@ -768,6 +784,20 @@ mod tests {
         assert_eq!(
             request_base(None, None, None, None, 7000),
             "http://127.0.0.1:7000"
+        );
+    }
+
+    #[test]
+    fn invalid_forwarded_host_uses_valid_host() {
+        assert_eq!(
+            request_base(
+                None,
+                Some("evil.com/x"),
+                Some("192.168.1.5:7000"),
+                None,
+                7000
+            ),
+            "http://192.168.1.5:7000"
         );
     }
 

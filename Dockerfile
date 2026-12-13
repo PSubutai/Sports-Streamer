@@ -21,7 +21,7 @@ RUN touch src/main.rs src/lib.rs \
 FROM node:26-trixie-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /src/target/release/streameast /usr/local/bin/streameast
@@ -41,4 +41,5 @@ EXPOSE 7000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.STREAMEAST_PORT||7000)+'/manifest.json').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 
-ENTRYPOINT ["streameast"]
+# tini forwards stop signals, so the add-on exits at once on docker stop.
+ENTRYPOINT ["tini", "--", "streameast"]

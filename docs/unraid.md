@@ -95,3 +95,5 @@ git push --force-with-lease origin container
 ```
 
 The push starts a new image build.
+
+`README.md` is specific to this project. If the rebase stops on a `README.md` conflict, keep this project's version: `git checkout --theirs README.md`, then `git add README.md` and `git rebase --continue`. During a rebase, `--theirs` is the commit that is being replayed, so it is this project's README.

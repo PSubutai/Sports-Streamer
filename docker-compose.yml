@@ -1,0 +1,13 @@
+services:
+  sports-streamer:
+    build: .
+    image: ghcr.io/psubutai/sports-streamer:latest
+    container_name: sports-streamer
+    ports:
+      - "7000:7000"
+    environment:
+      # Leave unset to build playback links from each request's Host and X-Forwarded-* headers.
+      # STREAMEAST_PUBLIC_URL: "https://streameast.example.com"
+      # STREAMEAST_MIRROR: "https://listed-mirror.example"
+      STREAMEAST_PORT: "7000"
+    restart: unless-stopped

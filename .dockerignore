@@ -1,0 +1,10 @@
+target/
+android/
+installer/
+scripts/
+docs/
+.git/
+.github/
+.superpowers/
+unraid/
+*.md
